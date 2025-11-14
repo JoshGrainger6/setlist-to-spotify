@@ -1,0 +1,64 @@
+import os
+import requests
+import spotipy
+from spotipy.oauth2 import SpotifyOAuth
+from dotenv import load_dotenv
+
+# Load environment variables
+load_dotenv()
+
+SETLIST_API_KEY = os.getenv("SETLIST_API_KEY")
+SPOTIFY_CLIENT_ID = os.getenv("SPOTIFY_CLIENT_ID")
+SPOTIFY_CLIENT_SECRET = os.getenv("SPOTIFY_CLIENT_SECRET")
+SPOTIFY_REDIRECT_URI = os.getenv("SPOTIFY_REDIRECT_URI", "http://localhost:8888/callback")
+
+def get_latest_setlist(artist_name):
+    """Fetch latest setlist for given artist from Setlist.fm"""
+    url = f"https://api.setlist.fm/rest/1.0/search/setlists?artistName={artist_name}&p=1"
+    headers = {"x-api-key": SETLIST_API_KEY, "Accept": "application/json"}
+    response = requests.get(url, headers=headers)
+    response.raise_for_status()
+    data = response.json()
+    
+    if "setlist" not in data or len(data["setlist"]) == 0:
+        raise Exception(f"No setlists found for {artist_name}")
+
+    latest_setlist = data["setlist"][0]
+    songs = []
+    for s in latest_setlist["sets"]["set"]:
+        for song in s["song"]:
+            songs.append(song["name"])
+    print(f"🎤 Found {len(songs)} songs from {latest_setlist['eventDate']} at {latest_setlist['venue']['name']}")
+    return songs, latest_setlist["artist"]["name"]
+
+def create_spotify_playlist(artist_name, songs):
+    """Create Spotify playlist and add songs"""
+    sp = spotipy.Spotify(auth_manager=SpotifyOAuth(
+        client_id=SPOTIFY_CLIENT_ID,
+        client_secret=SPOTIFY_CLIENT_SECRET,
+        redirect_uri=SPOTIFY_REDIRECT_URI,
+        scope="playlist-modify-private"
+    ))
+    
+    user_id = sp.current_user()["id"]
+    playlist = sp.user_playlist_create(user=user_id, name=f"{artist_name} Setlist.fm Playlist", public=False)
+    
+    track_uris = []
+    for song in songs:
+        query = f"track:{song} artist:{artist_name}"
+        result = sp.search(q=query, type="track", limit=1)
+        tracks = result["tracks"]["items"]
+        if tracks:
+            track_uris.append(tracks[0]["uri"])
+        else:
+            print(f"⚠️ Couldn't find '{song}' on Spotify")
+
+    sp.playlist_add_items(playlist["id"], track_uris)
+    print(f"✅ Playlist created: {playlist['external_urls']['spotify']}")
+    return playlist["external_urls"]["spotify"]
+
+if __name__ == "__main__":
+    artist = input("Enter artist name: ")
+    songs, artist_name = get_latest_setlist(artist)
+    playlist_url = create_spotify_playlist(artist_name, songs)
+    print("🎶 Playlist URL:", playlist_url)
